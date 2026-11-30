@@ -27,11 +27,25 @@ first step to hit a `Core.Force_PasswordReset` screen happened to be doing.
 the confusion cost real debugging time. This job stops the condition arising instead of
 diagnosing it better.
 
+**What the clock is (measured in the model, 2026-11-30).** The app forces a reset 90 days
+after an account last changed its *own* password: the self-service change re-arms a
+90-day workflow whose timer sets the force-reset flag. An administrator's *Change password*
+only writes the password and never touches that workflow. So the last hop, back to the
+original, is made **signed in as the account** through its profile menu's *Password
+Reset* page (`acct_self_change_password` in `lib/_accounts.sh`). From 2026-09-10 to
+2026-11-30 every hop was the administrator's, and the job restarted no clock at all: the
+nightly kept falling over on whichever account came due (five on 2026-10-25,
+`e2e_consultant` on 2026-11-15, `e2e_pm2` on 2026-11-24).
+
+If an account is already due, signing in lands on the forced-reset page, which has the
+same three boxes and runs the same change, so the run clears it too. Each self-service
+change makes the app email the account that its password changed.
+
 ## The two steps
 
 | Step | What it does | Budget |
 |---|---|---|
-| `verify-200-password-refresh` | The churn: `original → temp1 → temp2 → original`, per account, as the administrator | 75m |
+| `verify-200-password-refresh` | The churn: `original → temp1 → temp2` as the administrator, then `→ original` signed in as the account (the administrator restores it instead if that fails, and the account is reported as not refreshed) | 75m |
 | `verify-zzz-password-verify` | Signs in as all fourteen with the original password and asserts each role's dashboard | 30m |
 
 **The second step is the one that decides whether the run worked.** An administrator
