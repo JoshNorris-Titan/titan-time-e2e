@@ -79,9 +79,9 @@ for row in "${PR_ACCOUNTS[@]}"; do
 
   # A forced password reset is called out separately from a rejected password, because
   # tt_login already distinguishes them (its state 2 vs state 1) and because they mean
-  # opposite things here. A demanded reset means the churn ARMED the very condition this
-  # job exists to prevent -- which would make the whole approach wrong, not just this run.
-  # A rejected password means the restore did not take. Merging them would hide the first
+  # opposite things here. A demanded reset means the account's 90-day clock was not
+  # restarted (verify-200 fell back to the administrator for it, or it was already due);
+  # a rejected password means the restore did not take. Merging them would hide the first
   # behind the second.
   case "$out" in
     *"demands a password change"*|*"must reset your password"*|*Force_PasswordReset*)
@@ -98,14 +98,12 @@ if [ -n "$RESETS" ]; then
     echo "FAIL: verify-zzz-password-verify -- accounts are being FORCED TO RESET their password:"
     printf '%b\n' "$RESETS"
     echo ""
-    echo "      This is the condition the whole password-refresh job exists to prevent, so"
-    echo "      finding it here means the refresh CAUSED it rather than deferring it: the"
-    echo "      admin Change password dialog arms the force-reset flag. If that is what"
-    echo "      happened, this approach cannot work as built -- stop running the schedule"
-    echo "      and re-open the design, rather than clearing the flag every week."
-    echo ""
-    echo "      Clear it for now by signing in as the account once and completing the"
-    echo "      reset back to the TT_ROLE_PASS (or TT_MANUAL_PASS) value."
+    echo "      The app forces a reset 90 days after an account last changed its OWN"
+    echo "      password. verify-200 restarts that clock by making its last hop signed in"
+    echo "      as the account; an account listed here either fell back to the"
+    echo "      administrator's restore this week (verify-200 says so for it), or was"
+    echo "      already due. Re-running the workflow completes the forced reset back to"
+    echo "      the original password and restarts the clock."
   } >&2
   [ -n "$BROKEN" ] && { echo "      Also could not sign in:" >&2; printf '%b\n' "$BROKEN" >&2; }
   exit 1

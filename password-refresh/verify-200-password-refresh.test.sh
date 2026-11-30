@@ -8,8 +8,12 @@
 # -------------------------
 #     original -> temp1 -> temp2 -> original
 #
-# Three form submits, all of them as the administrator through
-# Administration.Account_Overview -> Edit Account -> Change password. The account's
+# The two throwaway hops are the administrator's (Account Overview -> Edit Account ->
+# Change password). The hop back to the original is made SIGNED IN AS THE ACCOUNT, through
+# its own Password Reset page, because only a self-service change restarts the app's
+# 90-day forced-reset clock (2026-11-30; until then all three hops were the
+# administrator's and the job prevented nothing). If that hop fails, the administrator
+# restores the original instead and the account is reported as not refreshed. The account's
 # password is the same at the end of this step as it was at the start, so NO SECRET
 # CHANGES: TT_ROLE_PASS, TT_MANUAL_PASS, the GitHub secrets and .e2e-autofix.env are all
 # still correct afterwards. See pr_temp in refresh.env.sh for why the chain has two
@@ -73,11 +77,14 @@ problem() { PROBLEMS="$PROBLEMS\n    $*"; pr_log "FAIL  $*"; }
 stranded() { STRANDED="$STRANDED\n    $*"; pr_log "STRANDED  $*"; }
 
 pr_log "refreshing ${#PR_ACCOUNTS[@]} account(s) on $TT_BASE as $ADMIN_U"
-acct_admin_login "$ADMIN_U" "$ADMIN_P"
 
 for row in "${PR_ACCOUNTS[@]}"; do
-  IFS='|' read -r user group _ready <<< "$row"
+  IFS='|' read -r user group ready <<< "$row"
   pr_selected "$user" || continue
+
+  # Per account, not once: the restore below signs in AS the account, which ends the
+  # administrator's session.
+  acct_admin_login "$ADMIN_U" "$ADMIN_P"
 
   orig="$(pr_password "$group")" || { problem "$user: unknown password group '$group'"; continue; }
   t1="$(pr_temp 1 "$orig")"
@@ -112,11 +119,12 @@ for row in "${PR_ACCOUNTS[@]}"; do
   # walking forward and go straight to the restore.
   moved=0
   broke=""
+  cur="$orig"
   for hop in 1 2; do
     case "$hop" in 1) val="$t1" ;; 2) val="$t2" ;; esac
     acct_set_password "$user" "$val"
     case "$?" in
-      0) moved=1; pr_log "ok    $user -> temp $hop" ;;
+      0) moved=1; cur="$val"; pr_log "ok    $user -> temp $hop" ;;
       2) pr_log "note  $user -> temp $hop refused, password unchanged: $ACCT_LAST_ERROR" ;;
       *) broke="$ACCT_LAST_ERROR"
          pr_log "note  $user -> temp $hop failed mechanically: $ACCT_LAST_ERROR"
@@ -124,11 +132,30 @@ for row in "${PR_ACCOUNTS[@]}"; do
     esac
   done
 
-  # --- the restore ---------------------------------------------------------------
+  # --- the restore, as the account itself --------------------------------------------
   #
-  # Attempted no matter what happened above, including after a mechanical failure: if that
-  # failure happened AFTER a form was submitted, the account may already be on a throwaway
-  # password, and the one thing worse than not refreshing it is leaving it there.
+  # THIS HOP IS THE ONE THAT DOES THE JOB. The forced reset comes 90 days after the account
+  # last changed its OWN password; an administrator's change does not restart that clock
+  # (see acct_self_change_password in lib/_accounts.sh). So the way back to the original
+  # is signed in as the account, through its Password Reset page. Only when a throwaway
+  # hop took and nothing broke mechanically -- otherwise the current password is not known.
+  if [ "$moved" -eq 1 ] && [ -z "$broke" ]; then
+    if acct_self_change_password "$user" "$cur" "$orig" "$ready"; then
+      DONE=$((DONE + 1))
+      pr_log "ok    $user restored by the account itself -- 90-day reset clock restarted"
+      continue
+    fi
+    pr_log "note  $user: the self-service restore failed ($ACCT_LAST_ERROR) -- falling back to the administrator"
+    problem "$user: restored by the administrator only, so its 90-day forced-reset clock was NOT restarted -- $ACCT_LAST_ERROR"
+    acct_admin_login "$ADMIN_U" "$ADMIN_P"
+  fi
+
+  # --- the administrator's restore: the fallback -----------------------------------
+  #
+  # Attempted whenever the self-service restore did not happen, including after a
+  # mechanical failure: if that failure happened AFTER a form was submitted, the account
+  # may already be on a throwaway password, and the one thing worse than not refreshing it
+  # is leaving it there.
   acct_set_password "$user" "$orig"
   rc=$?
 
@@ -147,7 +174,7 @@ for row in "${PR_ACCOUNTS[@]}"; do
     0)
       if [ "$moved" -eq 1 ]; then
         DONE=$((DONE + 1))
-        pr_log "ok    $user restored -- password refreshed"
+        pr_log "ok    $user restored by the administrator (back on its original password)"
       else
         # Nothing moved, so the restore was a no-op and the account still holds the
         # password it started with. Safe, but NOT refreshed: whatever clock this job

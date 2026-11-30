@@ -14,6 +14,9 @@
 #   acct_state <login>                      "Blocked=<b> Active=<a>" | ABSENT | ERR:<why>
 #   acct_unblock <login>                    clear a failed-login lockout
 #   acct_set_password <login> <newpass>     0 = set, 1 = mechanical failure, 2 = REFUSED
+#   acct_self_change_password <login> <current> <new> [ready]
+#                                           the same, signed in AS the account -- the only
+#                                           change that restarts its 90-day forced reset
 #   ACCT_LAST_ERROR                         why the last call returned non-zero
 #
 # WHY THIS IS A LIBRARY AND NOT PART OF A TEST
@@ -407,4 +410,109 @@ acct_set_password() {
     return 2
   fi
   return 0
+}
+
+# acct_self_change_password <login> <current> <new> [ready] -- sign in AS the account and
+# change its own password through the profile menu's Password Reset page. Exit codes as
+# acct_set_password: 0 changed, 1 mechanical failure, 2 refused (password unchanged).
+#
+# WHY THIS EXISTS NEXT TO acct_set_password. The two look interchangeable and are not.
+# The app forces a password reset 90 days after the account LAST CHANGED ITS OWN
+# PASSWORD: Core.ChangeMyPassword (behind Password Reset, and behind the forced-reset
+# page) re-arms the 90-day Core.Password_Reset workflow, and that workflow's timer is
+# what sets Core.ForceReset to true. An administrator's Change password
+# (Core.ACT_Account_ChangePassword) only writes the password -- it never touches that
+# workflow. So password-refresh/ churning passwords as the administrator, which it did
+# from 2026-09-10 to 2026-11-30, reset no clock at all: each account was still forced to
+# reset 90 days after its last self-change, and the nightly fell over on whichever one
+# came due (e2e_consultant2/3, e2e_pm, e2e_hr, e2e_tm on 2026-10-25; e2e_consultant on
+# 2026-11-15; e2e_pm2 on 2026-11-24). Measured in the model 2026-11-30.
+#
+# THE FORCED-RESET PAGE IS HANDLED TOO. If the account is already due, signing in lands on
+# Core.Force_PasswordReset, which has the same three boxes (Old, New, Confirm) and calls
+# the same Core.ChangeMyPassword -- so this clears the flag and re-arms the clock in one go.
+#
+# The app's only reuse rule here is "must be different from your current password", so
+# <new> must differ from <current>.
+#
+# SIDE EFFECTS: signs the browser OUT of whatever session it had (the administrator's, in
+# password-refresh/), and the app emails the account that its password changed.
+acct_self_change_password() {
+  local user="$1" cur="$2" new="$3" ready="${4:-}" rc i r bad
+  ACCT_LAST_ERROR=""
+  [ "$cur" != "$new" ] || { ACCT_LAST_ERROR="$user: the new password is the current one, which the app refuses"; return 2; }
+
+  # The suite's own sign-in, in a SUBSHELL so its tt_fail ends only the subshell: it
+  # already copes with a session that cookie-clear did not drop and with both sign-in
+  # forms (a hand-rolled copy here timed out on dev 2026-11-30). The browser is a separate
+  # playwright-cli process, so the signed-in page outlives the subshell. Its message tells
+  # a forced reset (state 2: the forced-reset page is now on screen) from a rejection.
+  local out
+  out="$( ( TT_AUTH_CACHE=0 tt_login "$user" "${ready:-.mx-name-btnProfileMenu}" "$cur" ) 2>&1 )"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    case "$out" in
+      *"demands a password change"*) rc=2 ;;
+      *"rejected"*|*"incorrect"*)    rc=1 ;;
+      *)                             rc=3 ;;
+    esac
+  fi
+  case "$rc" in
+    0)
+      # The item is an icon plus a caption, so it is matched on its whole text (the
+      # deepest element whose text is exactly the caption), and the menu is re-opened
+      # until it shows -- the button can render before it responds.
+      r=""
+      for i in $(seq 1 6); do
+        playwright-cli click ".mx-name-btnProfileMenu" >/dev/null 2>&1
+        sleep 2
+        r="$(acct_ev "() => { const m=[...document.querySelectorAll('body *')].filter(e=>e.offsetParent!==null && /^password reset\$/i.test((e.innerText||'').trim())); if(!m.length) return 'NOITEM'; const el=m[m.length-1]; (el.closest('a,button,[role=menuitem],li')||el).click(); return 'ok'; }")"
+        [ "$r" = "ok" ] && break
+        playwright-cli press Escape >/dev/null 2>&1
+      done
+      [ "$r" = "ok" ] || { ACCT_LAST_ERROR="$user: the profile menu has no 'Password Reset' item ($r)"; return 1; } ;;
+    2) acct_log "$user is due a forced reset -- completing it on the forced-reset page" ;;
+    1) ACCT_LAST_ERROR="$user: sign-in with the current password was rejected (wrong password, or the account is blocked)"; return 1 ;;
+    *) ACCT_LAST_ERROR="$user: could not sign in as the account -- $(printf '%s' "$out" | tail -1 | cut -c1-200)"; return 1 ;;
+  esac
+
+  # Tag the three boxes by LABEL -- they are auto-named -- so each fill has one target.
+  for i in $(seq 1 15); do
+    r="$(acct_ev "() => { const ins=[...document.querySelectorAll('input[type=password],input[type=text]')].filter(i=>i.offsetParent!==null); const tag={}; for (const i of ins) { const g=i.closest('.form-group'); const l=g?((g.querySelector('label')||{}).innerText||'').trim().toLowerCase():''; const k=/^old password/.test(l)?'old':(/^new password/.test(l)?'new':(/^confirm password/.test(l)?'confirm':'')); if(!k) continue; document.querySelectorAll('[data-tt-pw=' + k + ']').forEach(e=>e.removeAttribute('data-tt-pw')); i.setAttribute('data-tt-pw', k); tag[k]=1; } return Object.keys(tag).sort().join(','); }")"
+    [ "$r" = "confirm,new,old" ] && break
+    sleep 1
+  done
+  [ "$r" = "confirm,new,old" ] \
+    || { ACCT_LAST_ERROR="$user: the password page did not show Old, New and Confirm password boxes (found: ${r:-none})"; return 1; }
+
+  tt_fill_commit "[data-tt-pw=old]" "$cur"
+  tt_fill_commit "[data-tt-pw=new]" "$new"
+  tt_fill_commit "[data-tt-pw=confirm]" "$new"
+  sleep 1
+  r="$(acct_click_caption "submit|save|change password|reset password")"
+  [ "$r" = "ok" ] || { ACCT_LAST_ERROR="$user: no Submit button on the password page ($r)"; return 1; }
+
+  # THE OUTCOME IS PROVEN BY SIGNING IN, NOT READ OFF THE SCREEN. Reading the page after
+  # Submit was tried four ways on dev on 2026-11-30 and none was reliable: the client keeps
+  # the closed password page in the DOM, so every "is the form gone?" test stayed false on
+  # a session that was visibly back on My Timesheets. A refusal is still read from the
+  # form's own validation messages; anything else is settled by which password works.
+  for i in $(seq 1 15); do
+    sleep 1
+    bad="$(acct_validation)"
+    [ -n "$bad" ] && { ACCT_LAST_ERROR="$user: the app refused the new password: $bad"; tt_clear_dialogs 4 >/dev/null 2>&1; return 2; }
+  done
+  tt_clear_dialogs 4 >/dev/null 2>&1 || true
+
+  if ( TT_AUTH_CACHE=0 tt_login "$user" "${ready:-.mx-name-btnProfileMenu}" "$new" ) >/dev/null 2>&1; then
+    playwright-cli eval "() => { if (window.mx && mx.logout) mx.logout(); }" >/dev/null 2>&1
+    sleep 2
+    return 0
+  fi
+  if ( TT_AUTH_CACHE=0 tt_login "$user" "${ready:-.mx-name-btnProfileMenu}" "$cur" ) >/dev/null 2>&1; then
+    ACCT_LAST_ERROR="$user: Submit was pressed but the account still signs in with its old password -- the change did not take"
+    return 2
+  fi
+  ACCT_LAST_ERROR="$user: after Submit the account signs in with neither its old nor its new password -- outcome unknown"
+  return 1
 }
