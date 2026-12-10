@@ -104,28 +104,16 @@ silently did nothing). "The app is broken" is a conclusion you earn with evidenc
   **stop and enter the gates at Gate 1.** The e2e changes that go with it are part of that change.
 - **You cannot tell** which it is: that is a model-side answer. Gate 1.
 
-## CI and the autofix loop
+## CI
 
 Workflow `e2e.yml` runs nightly and on demand, against cloud dev. The cron is **due at 20:17 CT** (two
 cron entries plus a gate job, because GitHub cron is UTC-only), but GitHub has delivered it 4.5-9 h
 late since 2026-09-25, so it typically **starts around 02:00-03:30 CT**; the gate skips one delivered
-more than 10 h late (after 06:17 CT). The reasoning and the delay data are in the workflow's header. **`/e2e-autofix` babysits it**, and under
-`/loop /e2e-autofix` unattended: read the latest run, and if it is red for a **test-side** reason,
-diagnose, reproduce locally against the same environment, fix, prove red-to-green, open the PR,
-**merge it**, re-dispatch. Procedure: `..\main\.claude\skills\e2e-autofix\SKILL.md`.
+more than 10 h late (after 06:17 CT). The reasoning and the delay data are in the workflow's header.
 
-- **It ends the loop and notifies Josh** instead of fixing whenever the failure points at the
-  **model**, cannot be reproduced, would need a change to `.github/workflows/` or `run-tests.sh`, is
-  the *same spec* it already fixed once this loop, or could only be made green by weakening the suite
-  (deleting a test, adding to `ci-skip.txt`, loosening an assertion, `|| true`, a blind timeout bump).
-- **Budget:** 12 autonomous merges per loop session, one dispatch per iteration. Since the
-  2026-10-30 cut-back a full run is roughly 40 minutes; the workflow's 210-minute ceiling predates it.
-
-`main` here has **no branch protection**, so nothing downstream reviews those merges — the rails and
-the PR body (run URL, quoted cause, local red-to-green evidence) are the whole audit trail. Loop
-memory across a `/clear`: `C:\Users\Josh\titan-agentic-config\e2e-autofix\ledger.md`. Local repro
-needs `.e2e-autofix.env` (gitignored, present here, same values as the Actions secrets) — but with
-`e2e-local.sh` dead the loop must escalate rather than push a fix it never ran.
+No loop watches it any more: the `/e2e-autofix` skill was retired on 2026-12-10. A red run is
+handled by hand as *When a test fails* describes. Local repro needs `.e2e-autofix.env` (the name
+is historical; gitignored, same values as the Actions secrets).
 
 ## Conventions
 
