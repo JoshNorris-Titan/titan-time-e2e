@@ -89,6 +89,22 @@ _tt683_month_labels() {
   tt_hr_week_labels
 }
 
+# tt683_listed_months — every month on the Monthly tab right now, pipe joined, on
+# stdout. Fatal if the tab cannot be opened.
+#
+# verify-tt683-a0 calls this BEFORE it processes anything, when every listed month is
+# somebody else's (00-setup has cleared the e2e consultants), and seeds into a month
+# that is not listed. Until 2026-12-27 it took the first editable week, about two
+# weeks out. Dev's manual review accounts then grew to 580 rows awaiting export in
+# every month up to April 2027, no month could be e2e-only, and a1 rightly refused
+# to export on every nightly that reached it. Labels only, no per-month census: a
+# listed month that turned out to be ours merely costs a few more weeks of walking.
+tt683_listed_months() {
+  tt683_open_export_tab >/dev/null || return 1
+  sleep 3   # the month list's items land a beat after the list itself
+  _tt683_month_labels
+}
+
 # _tt683_month_select <label> — expand that month (and only it): "ok" or "nf".
 _tt683_month_select() {
   case "$(tt_hr_group_expand "$1")" in OK:*) echo ok ;; *) echo nf ;; esac
@@ -579,6 +595,11 @@ tt683_process_all_toprocess() {
     [ "$n" -gt 0 ] && lbl="$lbl#$((n + 1))"
     if [ -n "$only" ] && [ "$(tt_week_key "$lbl")" != "$(tt_week_key "$only")" ]; then
       IFS='|'; continue
+    fi
+    # A week invoiced in a month others already have rows in can never be exported by
+    # a1, so processing it would only use it up.
+    if [ -n "${TT_SUBMIT_AVOID_MONTHS:-}" ]; then
+      case "|$TT_SUBMIT_AVOID_MONTHS|" in *"|$(tt_week_invoice_month "$lbl")|"*) IFS='|'; continue ;; esac
     fi
     tt683_select_week "$lbl" || { IFS='|'; continue; }
     if [ "$scope" = "week" ]; then

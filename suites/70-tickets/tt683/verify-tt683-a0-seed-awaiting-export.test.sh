@@ -16,6 +16,8 @@
 # ────────────────────────────────────────────────────────────────────────────────
 #
 # What it does:
+#   0. reads which months already hold rows awaiting export; none of those will do,
+#      because a month's Export takes everybody's rows and a1 refuses a shared month
 #   1. processes a week already sitting on the HR To Process tab, if one holds at
 #      least 2 distinct owned consultant/project pairings
 #   2. if none does, seeds one: the consultant submits a whole week (one weekly
@@ -82,6 +84,14 @@ best_week() {
     END { m = 0; b = ""; for (w in n) if (n[w] > m) { m = n[w]; b = w }; print m "|" b }'
 }
 
+# ------------------------------------------------------------ 0) months to avoid
+# Far enough to step over them all; the fixture assignments run to 2028-01-01.
+export TT_SUBMIT_WEEK_HORIZON="${TT683_WEEK_HORIZON:-50}"
+TT_SUBMIT_AVOID_MONTHS="$(tt683_listed_months)" || { printf '%s\n' "$TT_SUBMIT_AVOID_MONTHS"; exit 1; }
+[ "$TT_SUBMIT_AVOID_MONTHS" = "null" ] && TT_SUBMIT_AVOID_MONTHS=""
+export TT_SUBMIT_AVOID_MONTHS
+echo "months already awaiting export, to stay out of: ${TT_SUBMIT_AVOID_MONTHS:-none}"
+
 # ---------------------------------------------------------------- 1) drain ToProcess
 echo "processing any To Process week that already holds 2+ owned pairings…"
 PROCESSED="$(tt683_process_all_toprocess 12 week)"
@@ -102,6 +112,7 @@ if [ "$N" -lt 2 ]; then
   for ROW in $SEED_ROWS; do [ -n "$ROW" ] && SEED_PROJECTS+=("${ROW%%:*}"); done
   IFS="$OLDIFS"
   tt_consultant_submit_project_row "${SEED_PROJECTS[@]}"
+  echo "submitted week '$TT_SUBMITTED_WEEK', invoiced in $(tt_week_invoice_month "$TT_SUBMITTED_WEEK")"
 
   # Approve each seeded row on the tab(s) its spec names. HR can stand in on both
   # stages, which keeps this independent of the PM dashboard.

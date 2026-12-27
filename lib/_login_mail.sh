@@ -641,24 +641,49 @@ tt_week_row_of() {
 #   -  no editable '<proj>' row that week (not assigned, outside the window, or
 #      the week is submitted and its rows locked)
 #   S  the row is editable but the week offers no Submit
+#   a  <proj>'s row is editable but an <also-project> row is not
+#   m  the week is invoiced in a month listed in TT_SUBMIT_AVOID_MONTHS
+#
+# EVERY ROW, NOT JUST THE FIRST (2026-12-27). The walk used to stop at the first week
+# where <proj> was editable and then fail if an <also-project> was not. A week whose
+# <proj> line was REJECTED is exactly that: the rejected line is editable again while
+# its siblings stay submitted. verify-customer-token-reject leaves one behind, and
+# seven nightlies between 2026-12-05 and 2026-12-22 died on it in verify-tt683-a0.
+#
+# TT_SUBMIT_AVOID_MONTHS: pipe-joined month labels ("January 2027|February 2027") no
+# week may be invoiced in. Unset means any month will do. See tt683_listed_months.
 TT_SUBMIT_WEEK_HORIZON="${TT_SUBMIT_WEEK_HORIZON:-30}"
 tt_consultant_submit_project_row() {
-  local proj="$1" ord="" i d census="" from="" to="" also also_ord
+  local proj="$1" ord="" i d census="" from="" to="" also also_ord why month
   shift
   from="$(playwright-cli eval "() => String((document.querySelector('.mx-name-txtWeekRange')||{}).innerText||'').trim()" 2>/dev/null | _tt_eval_str)"
   for i in $(seq 1 "$TT_SUBMIT_WEEK_HORIZON"); do
     ord=$(playwright-cli eval "() => { const mons=[...document.querySelectorAll('.mx-name-galAssignmentRows .mx-name-txtDayMon')]; const isTarget=(mon)=>{let el=mon; for(let k=0;k<12;k++){el=el.parentElement; if(!el)break; const t=el.innerText||''; if(t.indexOf('$proj')>=0 && el.querySelectorAll('.mx-name-txtDayMon').length===1) return true;} return false;}; for(let n=0;n<mons.length;n++){ const inp=mons[n].querySelector('input'); if(isTarget(mons[n]) && inp && !inp.disabled && !inp.readOnly && document.querySelector('.mx-name-btnSubmit')) return String(n+1); } return '0'; }" 2>/dev/null | sed -n '2p')
     ord="${ord%\"}"; ord="${ord#\"}"
-    [ -n "$ord" ] && [ "$ord" != "0" ] && break
-    if [ "$(tt_week_row_of "$proj" editable)" = "0" ]; then census="${census}-"; else census="${census}S"; fi
+    if [ -n "$ord" ] && [ "$ord" != "0" ]; then
+      why=""
+      if [ -n "${TT_SUBMIT_AVOID_MONTHS:-}" ]; then
+        month="$(tt_week_invoice_month "$(tt_current_week)")"
+        # An unreadable week is not a free one.
+        [ -n "$month" ] || why="m"
+        case "|$TT_SUBMIT_AVOID_MONTHS|" in *"|$month|"*) why="m" ;; esac
+      fi
+      if [ -z "$why" ]; then
+        for also in "$@"; do
+          case "$(tt_week_row_of "$also" editable)" in ""|0) why="a"; break ;; esac
+        done
+      fi
+      [ -z "$why" ] && break
+      census="${census}${why}"; ord=""
+    elif [ "$(tt_week_row_of "$proj" editable)" = "0" ]; then census="${census}-"; else census="${census}S"; fi
     playwright-cli click ".mx-name-btnWeekNext" >/dev/null 2>&1
     sleep 2
   done
   if [ -z "$ord" ] || [ "$ord" = "0" ]; then
     to="$(playwright-cli eval "() => String((document.querySelector('.mx-name-txtWeekRange')||{}).innerText||'').trim()" 2>/dev/null | _tt_eval_str)"
-    tt_fail "consultant: no editable week with a '$proj' row found within $TT_SUBMIT_WEEK_HORIZON weeks
+    tt_fail "consultant: no usable week with an editable '$proj' row${1:+ (and: $*)} found within $TT_SUBMIT_WEEK_HORIZON weeks
   walked ${from:-<unknown>} -> ${to:-<unknown>}, one character per week: $census
-  ('-' = no editable '$proj' row that week: not assigned, outside the window, or submitted and locked; 'S' = an editable row but no Submit button)"
+  ('-' = no editable '$proj' row that week: not assigned, outside the window, or submitted and locked; 'S' = an editable row but no Submit button; 'a' = another requested row is not editable; 'm' = invoiced in a month to avoid: ${TT_SUBMIT_AVOID_MONTHS:-none})"
   fi
 
   # Record WHICH week is being submitted, as a canonical tt_week_key. Callers need

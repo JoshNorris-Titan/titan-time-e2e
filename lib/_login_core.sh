@@ -419,6 +419,25 @@ tt_week_key() {
   printf '%s %02d - %s %02d\n' "$m1" "$((10#$d1))" "$m2" "$((10#$d2))"
 }
 
+# tt_week_invoice_month <week> — the month HR invoices that week under, as the
+# Monthly tab labels it ("January 2027"), or '' when the text holds no week.
+#
+# The business invoices by FRIDAY, so the month is the one the week's Saturday end
+# date MINUS ONE falls in: "Apr 25 - May 01" is April. A week key carries no year,
+# but its end date is a Saturday, which picks the year out among neighbouring ones.
+tt_week_invoice_month() {
+  local key y now sat
+  key="$(tt_week_key "$1")"
+  [ -n "$key" ] || return 0
+  now="$(date +%Y)"
+  for y in "$now" $((now + 1)) $((now - 1)) $((now + 2)); do
+    sat="$(date -d "${key##* - } $y 12:00" +%s 2>/dev/null)" || continue
+    [ "$(date -d "@$sat" +%u)" = "6" ] || continue
+    LC_ALL=C date -d "@$((sat - 86400))" '+%B %Y'
+    return 0
+  done
+}
+
 # tt_current_week — the week the grid is showing right now, as a tt_week_key, or ''.
 tt_current_week() {
   tt_week_key "$(playwright-cli eval "() => String((document.querySelector('.mx-name-txtWeekRange')||{}).innerText||'').trim()" 2>/dev/null | _tt_eval_str)"
