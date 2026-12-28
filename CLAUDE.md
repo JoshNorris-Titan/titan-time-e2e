@@ -3,7 +3,7 @@
 Playwright end-to-end tests for the Titan Time Mendix app, and **the single source of truth for
 this suite** — the model repo's manual no longer describes it.
 
-**This is its own Git repository** (`JoshNorris-Titan/titan-time-e2e`), and since 2026-09-08 it sits
+**This is its own Git repository** (`titanconsulting/titan-time-e2e`), and since 2026-09-08 it sits
 **outside** the Mendix working copy at `C:\Users\Josh\Mendix\Titan Time\tests` — beside `main\` and
 `ui\`, not inside one, with its own branches, `main` and PRs. Nothing about the model repo's rules
 carries into it. That repo still gitignores `/tests/`, which is now a no-op, and a relative
@@ -18,7 +18,7 @@ repo. Address it explicitly; a bare `git` from the workspace root is the model r
 git -C "C:/Users/Josh/Mendix/Titan Time/tests" add <your files>
 git -C "C:/Users/Josh/Mendix/Titan Time/tests" commit -m "..."
 git -C "C:/Users/Josh/Mendix/Titan Time/tests" push -u origin <branch>
-gh pr create --repo JoshNorris-Titan/titan-time-e2e
+gh pr create --repo titanconsulting/titan-time-e2e
 ```
 
 **What the guard hook enforces** (`guard-git.py`, which replaced a regex on 2026-09-08): it decides
