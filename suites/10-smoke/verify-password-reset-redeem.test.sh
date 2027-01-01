@@ -46,9 +46,10 @@
 # every other login in the suite.
 #
 # PROVISIONING (once per environment, by hand - no fixture creates accounts): Admin
-# Hub -> Accounts Overview -> New local user, login TT_PWRESET_USER, email
-# TT_PWRESET_EMAIL, role Consultant (so it lands on "My Timesheets"), then set its
-# password to TT_PWRESET_PASS. See README section 4.
+# Hub -> Accounts Overview -> New User, email TT_PWRESET_EMAIL, role Consultant (so it
+# lands on "My Timesheets"), then set its password to TT_PWRESET_PASS. The login of a
+# new account IS its email (TT-869), so set TT_PWRESET_USER to that address there; the
+# default e2e_pwreset only fits an account made before that. See README section 4.
 #
 # RED / UNPROVEN UNTIL THE CHANGE IS DEPLOYED: G, and the reset page's field names.
 #
@@ -112,7 +113,7 @@ trap restore EXIT
 acct_admin_login "$TT_ADMIN_U" "$TT_ADMIN_P"
 ACC="$(playwright-cli eval "() => new Promise(res => { try { const t=setTimeout(()=>res('ERR:timeout'),15000); mx.data.get({ xpath: \"//Administration.Account[Name = '$PU']\", filter:{amount:2}, callback:o=>{ clearTimeout(t); if(!o||!o.length) return res('ABSENT'); res(String(o[0].get('Active'))+'~'+String(o[0].get('Email')||'')); }, error:e=>{ clearTimeout(t); res('ERR:'+e.message); } }); } catch(e){ res('ERR:'+e.message); } })" 2>/dev/null | _tt_eval_str)"
 case "$ACC" in
-  ABSENT) tt_fail "there is no account '$PU' on $TT_BASE. Provision it once by hand (see this file's header, and README section 4): Accounts Overview -> New local user, email $PEMAIL, role Consultant, password TT_PWRESET_PASS." ;;
+  ABSENT) tt_fail "there is no account '$PU' on $TT_BASE. Provision it once by hand (see this file's header, and README section 4): Accounts Overview -> New User, email $PEMAIL, role Consultant, password TT_PWRESET_PASS. Its login is that email, so set TT_PWRESET_USER to it." ;;
   ERR:*)  tt_fail "could not read Administration.Account as the administrator ($ACC)" ;;
   true~*) ;;
   *)      tt_fail "account '$PU' is not active ($ACC) - the request flow silently sends nothing for an inactive account" ;;
